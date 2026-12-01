@@ -1,22 +1,15 @@
-# IDE files
-.vscode/
-**/.vscode/
-.vscode/**
-**/.vscode/**
-*.code-workspace
-
-# Build artifacts
+# Zephyr / CMake / Clangd build & cache
 build/
-**/build/
-build/**
-**/build/**
+.cache/
 
-# Python
+# IDE local settings
+.vscode/
+
+# Python cache & temporary runtime captures
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*.csv
 
-# OS generated
+# OS files
 Thumbs.db
-Desktop.ini
 .DS_Store
