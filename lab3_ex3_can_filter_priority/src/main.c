@@ -125,7 +125,8 @@ static void thread_priority_burst(void *p1, void *p2, void *p3)
 	while (1) {
 		k_msleep(5000);
 
-		printf("\n>>> [BURST TEST] Gui lien tiep 3 frame: 0x300 -> 0x200 -> 0x100 (K_NO_WAIT)\n");
+		printf("\n[%6u ms] >>> [BURST TEST] Gui lien tiep 3 frame: 0x300 -> 0x200 -> 0x100 (K_NO_WAIT)\n",
+		       k_uptime_get_32());
 		can_send(can_dev, &f300, K_NO_WAIT, tx_done_cb, NULL);
 		can_send(can_dev, &f200, K_NO_WAIT, tx_done_cb, NULL);
 		can_send(can_dev, &f100, K_NO_WAIT, tx_done_cb, NULL);
@@ -144,8 +145,8 @@ static void thread_priority_rx(void *p1, void *p2, void *p3)
 
 	while (1) {
 		k_msgq_get(&priority_rx_msgq, &frame, K_FOREVER);
-		printf("    [PRIORITY RX] Nhan duoc frame ID=0x%03x (DATA=0x%02x)\n",
-		       frame.id, frame.data[0]);
+		printf("[%6u ms]     [PRIORITY RX] Nhan duoc frame ID=0x%03x (DATA=0x%02x)\n",
+		       k_uptime_get_32(), frame.id, frame.data[0]);
 	}
 }
 K_THREAD_DEFINE(prio_rx_tid, 1024, thread_priority_rx, NULL, NULL, NULL, 4, 0, 500);
@@ -153,13 +154,15 @@ K_THREAD_DEFINE(prio_rx_tid, 1024, thread_priority_rx, NULL, NULL, NULL, 4, 0, 5
 /*
  * ============================================================================
  * THREAD NHẬN VÀ THỐNG KÊ BỘ LỌC ĐỊNH KỲ:
- * Đếm số lượng frame nhận được từ monitor_rx_msgq.
+ * Đếm số lượng frame nhận được theo từng ID từ monitor_rx_msgq.
  * Mỗi 5 giây in bảng thống kê chi tiết và kiểm tra giới hạn 48..52 frame 0x080.
  * ============================================================================
  */
 static void thread_monitor_rx(void *p1, void *p2, void *p3)
 {
 	struct can_frame frame;
+	/* Lấy mốc bắt đầu cùng thời điểm các thread TX khởi chạy (t = 500 ms) */
+	uint32_t last_report = k_uptime_get_32();
 
 	while (1) {
 		/* Đọc frame với timeout 5 giây để định kỳ in bảng thống kê */
@@ -173,7 +176,6 @@ static void thread_monitor_rx(void *p1, void *p2, void *p3)
 		}
 
 		/* Kiểm tra thời điểm in thống kê (mỗi 5 giây) */
-		static uint32_t last_report = 0;
 		uint32_t now = k_uptime_get_32();
 		if (now - last_report >= 5000) {
 			last_report = now;
@@ -188,21 +190,23 @@ static void thread_monitor_rx(void *p1, void *p2, void *p3)
 				gpio_pin_set_dt(&y0, 1); /* Ngoài chuẩn: Bật LED Y0 cảnh báo mất frame */
 			}
 
-			/* In bảng thống kê */
-			printf("\n==================== [THONG KE BO LOC (5 GIAY)] ====================\n");
-			printf("ID 0x080 (100ms): Nhan %u frame trong 5s (Tong=%u) -> %s\n",
-			       delta_080, cnt_080,
-			       (delta_080 >= 48 && delta_080 <= 52) ? "CHUAN [48..52]" : "CANH BAO MAT FRAME!");
+			/* In bảng thống kê theo từng ID nhận được (0x6F0 không bao giờ xuất hiện) */
+			printf("\n[%6u ms] ==================== [THONG KE BO LOC (5 GIAY)] ====================\n", now);
+			printf("[%6u ms]   ID 0x080 : +%2u frame trong 5s | Tong = %4u -> %s\n",
+			       now, delta_080, cnt_080,
+			       (delta_080 >= 48 && delta_080 <= 52) ? "OK [48..52]" : "CANH BAO MAT FRAME!");
 
-			printf("Dai 0x4A0..0x4AF (250ms): ");
 			uint32_t sum_4ax = 0;
 			for (int i = 0; i < 16; i++) {
 				sum_4ax += cnt_4ax[i];
+				if (i % 4 == 0) {
+					printf("[%6u ms]  ", now);
+				}
+				printf(" 0x%03X:%3u%s", 0x4A0 + i, cnt_4ax[i],
+				       (i % 4 == 3) ? "\n" : " |");
 			}
-			printf("Tong nhan = %u frame (Moi ID ~ %u frame)\n", sum_4ax, sum_4ax / 16);
-
-			printf("ID 0x6F0 (1000ms): Nhan = 0 frame (BI BO LOC PHAN CUNG LOAI BO 100%%)\n");
-			printf("====================================================================\n\n");
+			printf("[%6u ms]   Tong dai 0x4A0..0x4AF = %u frame\n", now, sum_4ax);
+			printf("[%6u ms] ====================================================================\n\n", now);
 		}
 	}
 }
@@ -237,7 +241,10 @@ int main(void)
 		.mask = CAN_STD_ID_MASK,
 		.flags = 0,
 	};
-	can_add_rx_filter_msgq(can_dev, &monitor_rx_msgq, &filter_080);
+	if (can_add_rx_filter_msgq(can_dev, &monitor_rx_msgq, &filter_080) < 0) {
+		printf("Loi dang ky filter_080!\n");
+		return 0;
+	}
 
 	/*
 	 * Bộ lọc 2: Nhận toàn bộ dải 0x4A0 .. 0x4AF
@@ -253,7 +260,10 @@ int main(void)
 		.mask = 0x7F0,
 		.flags = 0,
 	};
-	can_add_rx_filter_msgq(can_dev, &monitor_rx_msgq, &filter_4ax);
+	if (can_add_rx_filter_msgq(can_dev, &monitor_rx_msgq, &filter_4ax) < 0) {
+		printf("Loi dang ky filter_4ax!\n");
+		return 0;
+	}
 
 	/*
 	 * 3. BỘ LỌC RIÊNG CHO THỬ NGHIỆM ĐỘ ƯU TIÊN (0x100, 0x200, 0x300):
@@ -267,7 +277,10 @@ int main(void)
 		.mask = 0x4FF,
 		.flags = 0,
 	};
-	can_add_rx_filter_msgq(can_dev, &priority_rx_msgq, &filter_prio);
+	if (can_add_rx_filter_msgq(can_dev, &priority_rx_msgq, &filter_prio) < 0) {
+		printf("Loi dang ky filter_prio!\n");
+		return 0;
+	}
 
 	/* 4. Khởi động CAN controller */
 	if (can_start(can_dev) != 0) {

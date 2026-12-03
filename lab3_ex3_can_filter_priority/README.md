@@ -64,8 +64,8 @@ can_send(can_dev, &f200, K_NO_WAIT, tx_done_cb, NULL);
 can_send(can_dev, &f100, K_NO_WAIT, tx_done_cb, NULL);
 ```
 
-### 🔹 Bước 4: Kiểm tra thứ tự nhận và in thống kê trong `thread_monitor_rx`
-Kiểm tra số frame `0x080` trong 5 giây có nằm trong khoảng 48..52 hay không:
+### 🔹 Bước 4: Kiểm tra thứ tự nhận và in thống kê từng ID trong `thread_monitor_rx`
+Lấy mốc `last_report = k_uptime_get_32()` cùng thời điểm các luồng phát bắt đầu chạy, đếm riêng từng ID (`0x080` và `0x4A0..0x4AF` — `0x6F0` bị lọc phần cứng chặn nên không bao giờ xuất hiện) và kiểm tra ngưỡng 48..52 frame `0x080` mỗi 5 giây:
 ```c
 uint32_t delta_080 = cnt_080 - last_5s_cnt_080;
 if (delta_080 >= 48 && delta_080 <= 52) {

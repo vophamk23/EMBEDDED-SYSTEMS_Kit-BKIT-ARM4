@@ -20,13 +20,17 @@ Tài liệu hướng dẫn chi tiết về **Lý thuyết cốt lõi**, **Trình
       * **VÀNG:** `Y0 = 1, Y1 = 1` (Cả PE5 và PE6 cùng sáng).
     * In pha và số giây còn lại ra Serial Monitor.
 * **Tương tác xin qua đường từ xa (Pedestrian Request):**
-  * Nút bấm người đi bộ ở Kit B được mô phỏng định kỳ (lần đầu ở giây 10, sau đó 14s, 8s, 17s...) gửi frame yêu cầu `0x110` (`data[0] = req_seq`).
-  * Kit A tiếp nhận: Nếu đang ở pha Xanh (và đã chạy ≥ 2s) → Chấp nhận rút ngắn Xanh; nếu đang Đỏ hoặc Vàng → Bỏ qua.
+  * Nút bấm người đi bộ ở Kit B được giả lập bằng **`k_timer` one-shot** (lần đầu ở giây 10, sau đó lặp lại 14s, 8s, 17s) gửi frame yêu cầu `0x110` (`data[0] = req_seq`).
+  * Kit A tiếp nhận: Nếu đang ở pha Xanh → Chấp nhận rút ngắn Xanh (bảo đảm Xanh tối thiểu 2s); nếu đang Đỏ hoặc Vàng → Bỏ qua.
   * Kit A phản hồi frame `0x111`: `data[0] = req_seq`, `data[1] = 1 (chấp nhận) / 0 (bỏ qua)`. Kit B in kết quả.
 * **Cơ chế Bảo an Fail-Safe (Kit B):**
-  * Nếu **quá 2 giây** không nhận được frame `0x100` từ Kit A → Chuyển sang chế độ **VÀNG NHẤP NHÁY** (`Y0` và `Y1` cùng nháy chu kỳ 500ms ON / 500ms OFF) và in cảnh báo `[FAIL-SAFE]`.
-  * Tự động phục hồi ngay khi nhận lại được frame `0x100`.
-* **Heartbeat:** Cả hai kit nhấp nháy đèn **LED3 (PE4)** mỗi giây 1 lần làm nhịp tim.
+  * Dùng **Semaphore có timeout 2 giây** (`k_sem_take(&kit_b_alive_sem, K_SECONDS(2))`): Nếu quá 2 giây không nhận được frame `0x100` từ Kit A → Chuyển sang chế độ **VÀNG NHẤP NHÁY** (`Y0` và `Y1` cùng nháy chu kỳ 500ms ON / 500ms OFF) và in cảnh báo `[FAIL-SAFE]`.
+  * Tự động phục hồi tức thì ngay khi nhận lại được frame `0x100`.
+* **Heartbeat, Logger tập trung & Giám sát trạng thái bus (Cả hai kit):**
+  * Đèn **LED3 (PE4)** nháy chu kỳ 1s làm nhịp tim.
+  * Ghi log tập trung qua một **`thread_logger` duy nhất** (Priority 10) nhận sự kiện từ Message Queue `log_q`.
+  * Đăng ký `can_set_state_change_callback()` ghi lại thay đổi trạng thái vật lý bus (`ERROR-ACTIVE`, `WARNING`, `PASSIVE`, `BUS-OFF`, `TEC/REC`).
+  * Khi `DUAL_ROLE_LOOPBACK = 1` (chạy trên 1 kit), tự động kiểm tra Fail-Safe bằng `k_thread_suspend()` tạm dừng thread FSM của Kit A trong 5s ở giây thứ 20.
 
 ### 1.2. Khái niệm & Cơ chế áp dụng
 * **Mô hình Broadcast định kỳ kết hợp sự kiện:**
@@ -39,9 +43,11 @@ Tài liệu hướng dẫn chi tiết về **Lý thuyết cốt lõi**, **Trình
 
 | API / Macro | Ngữ cảnh | Chức năng kỹ thuật |
 | :--- | :---: | :--- |
-| `can_send(..., K_MSEC(100), tx_cb, NULL)` | Thread | Gửi broadcast trạng thái đèn bất đồng bộ an toàn. |
-| `k_msgq_get(&traffic_rx_msgq, &f, K_FOREVER)` | Thread | Nhận các frame `0x100`, `0x110`, `0x111` từ hàng đợi. |
-| `atomic_set(&last_rx_uptime, now)` | Thread | Cập nhật mốc thời gian nhận gói tin phục vụ Watchdog 2s. |
+| `can_send(..., K_MSEC(100), tx_done_cb, id)` | Thread | Gửi frame trạng thái / yêu cầu bất đồng bộ kèm timeout chống treo. |
+| `can_set_state_change_callback()` | Init / ISR | Giám sát biến đổi trạng thái lỗi bus (`TEC`, `REC`) đẩy vào `log_q`. |
+| `K_TIMER_DEFINE(ped_button_timer, ...)` | Timer ISR | `k_timer` one-shot mô phỏng nút qua đường (10s → 14s → 8s → 17s). |
+| `k_sem_take(&kit_b_alive_sem, K_SECONDS(2))` | Thread | Phát hiện mất frame `0x100` quá 2 giây để kích hoạt Fail-Safe. |
+| `k_msgq_put(&log_q, &e, K_NO_WAIT)` | ISR / Thread | Đẩy sự kiện về `thread_logger` duy nhất in ra UART. |
 
 ---
 
@@ -85,15 +91,24 @@ static void broadcast_traffic_state(uint8_t phase, uint8_t remaining, uint8_t se
 }
 ```
 
-### 🔹 Bước 4: Quan sát cơ chế hiển thị và Fail-Safe trên Kit B
-Kit B kiểm tra thời gian trôi qua từ lần cuối nhận `0x100`. Nếu > 2000 ms → Bật Vàng nhấp nháy:
+### 🔹 Bước 4: Quan sát cơ chế hiển thị và Fail-Safe bằng Semaphore trên Kit B
+Kit B dùng `k_sem_take(&kit_b_alive_sem, K_SECONDS(2))` để phát hiện mất liên lạc quá 2s và nháy Vàng 500ms sáng / 500ms tắt, thoát tức thì ngay khi nhận lại `0x100`:
 ```c
-if (now - last_rx > 2000) {
-    /* KÍCH HOẠT FAIL-SAFE: Vàng nhấp nháy 500ms ON / 500ms OFF */
-    atomic_set(&fail_safe_active, 1);
-    gpio_pin_toggle_dt(&y0);
-    gpio_pin_set_dt(&y1, gpio_pin_get_dt(&y0));
-    printf("[FAIL-SAFE] Mat ket noi voi Kit A qua 2 giay! Nhay Vang an toan\n");
+if (atomic_get(&fail_safe_mode) == 0) {
+    if (k_sem_take(&kit_b_alive_sem, K_SECONDS(2)) != 0) {
+        atomic_set(&fail_safe_mode, 1);
+        push_log(LOG_KIT_B_FAILSAFE_ON, 0, 0, 0, 0);
+    }
+} else {
+    gpio_pin_set_dt(&y0, 1);
+    gpio_pin_set_dt(&y1, 1);
+    if (k_sem_take(&kit_b_alive_sem, K_MSEC(500)) == 0) {
+        atomic_set(&fail_safe_mode, 0);
+        apply_light_outputs((uint8_t)atomic_get(&last_known_phase));
+        push_log(LOG_KIT_B_FAILSAFE_OFF, 0, 0, 0, 0);
+        continue;
+    }
+    /* Tương tự cho nửa chu kỳ tắt 500 ms... */
 }
 ```
 

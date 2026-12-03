@@ -1,4 +1,4 @@
-﻿# 🚗 LAB 3: MẠNG TRUYỀN THÔNG CAN BUS VÀ HỆ THỐNG PHÂN TÁN TRONG ZEPHYR RTOS
+# 🚗 LAB 3: MẠNG TRUYỀN THÔNG CAN BUS VÀ HỆ THỐNG PHÂN TÁN TRONG ZEPHYR RTOS
 ### Lý thuyết chuyên sâu về Giao thức CAN, So sánh UART - SPI - I2C - CAN, Bộ điều khiển bxCAN, Bộ lọc ID/Mask & Hệ thống 3 Demo + 5 Exercise
 
 > **Trường Đại học Bách Khoa - ĐHQG-HCM**  
@@ -849,11 +849,11 @@ sequenceDiagram
   * Cả hai kit: LED3 nháy 1s heartbeat, giám sát trạng thái bus, logger thread tập trung. Hỗ trợ `DUAL_ROLE_LOOPBACK` để chạy kiểm thử trên 1 kit nếu thiếu thiết bị.
 
 #### 2. Hướng dẫn trình tự đọc hiểu mã nguồn
-1. **Kiểm tra cấu hình vai trò:** `#define NODE_ROLE ROLE_KIT_A` hoặc `ROLE_KIT_B`. (Hỗ trợ `#define DUAL_ROLE_LOOPBACK 1` để test 1 kit).
-2. **Kiểm tra FSM trên Kit A (`thread_controller`):** Quản lý đếm giây, rút ngắn pha XANH khi nhận được cờ `ped_req_flag`.
-3. **Kiểm tra cơ chế phát broadcast:** Kit A gửi `0x100` mỗi 500 ms và ngay lập tức khi chuyển pha.
-4. **Kiểm tra cơ chế Fail-Safe trên Kit B (`thread_display`):** Gọi `k_msgq_get(&traffic_rx_msgq, &frame, K_MSEC(100))` và đếm thời gian trôi qua. Nếu quá 2000 ms không có frame → Gọi `set_hardware_lights(LIGHT_BLINK_YELLOW)`.
-5. **Kiểm tra logic xin qua đường:** Timer kích hoạt gửi `0x110`, Kit A tiếp nhận và trả lời `0x111`.
+1. **Kiểm tra cấu hình vai trò:** `#define NODE_ROLE ROLE_KIT_A` hoặc `ROLE_KIT_B` (hỗ trợ `#define DUAL_ROLE_LOOPBACK 1` để chạy cả 2 vai trò trên 1 kit kèm tự động test `k_thread_suspend()`).
+2. **Kiểm tra FSM trên Kit A (`thread_kit_a_fsm`):** Chờ trên `kit_a_ped_sem` theo từng nhịp 500 ms, rút ngắn pha XANH ngay khi nhận yêu cầu qua đường (vẫn bảo đảm XANH tối thiểu 2s).
+3. **Kiểm tra cơ chế phát broadcast:** Kit A gửi `0x100` ngay khi đổi pha và đều đặn mỗi 500 ms.
+4. **Kiểm tra cơ chế Fail-Safe trên Kit B (`thread_kit_b_failsafe`):** Dùng `k_sem_take(&kit_b_alive_sem, K_SECONDS(2))`; nếu hết 2s không có `0x100` thì chuyển sang Vàng nhấp nháy 500ms/500ms và thoát tức thì khi nhận lại `0x100`.
+5. **Kiểm tra `k_timer`, Logger & Bus State:** `ped_button_timer` one-shot kích hoạt gửi `0x110`, `state_change_cb` bắt biến đổi `TEC/REC`, và mọi thông báo đều đẩy vào `log_q` cho `thread_logger_fn` duy nhất in ra UART.
 
 #### 3. Cơ chế hoạt động & Sơ đồ tương tác
 ```mermaid

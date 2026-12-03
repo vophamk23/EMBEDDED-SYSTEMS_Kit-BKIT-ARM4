@@ -100,7 +100,11 @@ static void thread_actuator(void *p1, void *p2, void *p3)
 			}
 
 			/* Gửi phản hồi 0x201 về Controller */
-			can_send(can_dev, &resp_frame, K_MSEC(50), NULL, NULL);
+			int ret = can_send(can_dev, &resp_frame, K_MSEC(50), NULL, NULL);
+			if (ret != 0) {
+				printf("[%6u ms] [ACTUATOR LOI] can_send 0x201 that bai: %d\n",
+				       k_uptime_get_32(), ret);
+			}
 		}
 		/* TRƯỜNG HỢP 2: Nhận yêu cầu Remote Frame RTR ID 0x202 */
 		else if (rx_frame.id == CAN_ID_RTR_STATUS && (rx_frame.flags & CAN_FRAME_RTR)) {
@@ -120,7 +124,11 @@ static void thread_actuator(void *p1, void *p2, void *p3)
 			       k_uptime_get_32(), bitmap, led_states[0], led_states[1], led_states[2]);
 
 			/* Phát frame dữ liệu trả lời lên bus */
-			can_send(can_dev, &data_frame, K_MSEC(50), NULL, NULL);
+			int ret = can_send(can_dev, &data_frame, K_MSEC(50), NULL, NULL);
+			if (ret != 0) {
+				printf("[%6u ms] [ACTUATOR LOI] can_send 0x202 that bai: %d\n",
+				       k_uptime_get_32(), ret);
+			}
 		}
 	}
 }
@@ -149,7 +157,11 @@ static void send_cmd(uint8_t led_idx, uint8_t state)
 
 	printf("[%6u ms] [CONTROLLER] Gui lenh 0x200: Den %u -> %s\n",
 	       k_uptime_get_32(), led_idx, state ? "BAT" : "TAT");
-	can_send(can_dev, &cmd, K_MSEC(50), NULL, NULL);
+	int ret = can_send(can_dev, &cmd, K_MSEC(50), NULL, NULL);
+	if (ret != 0) {
+		printf("[%6u ms] [CONTROLLER LOI] can_send 0x200 that bai: %d\n",
+		       k_uptime_get_32(), ret);
+	}
 }
 
 static void send_rtr_status_request(void)
@@ -162,7 +174,11 @@ static void send_rtr_status_request(void)
 
 	printf("[%6u ms] [CONTROLLER] Gui khung yeu cau RTR 0x202 (Hoi trang thai bitmap)...\n",
 	       k_uptime_get_32());
-	can_send(can_dev, &rtr, K_MSEC(50), NULL, NULL);
+	int ret = can_send(can_dev, &rtr, K_MSEC(50), NULL, NULL);
+	if (ret != 0) {
+		printf("[%6u ms] [CONTROLLER LOI] can_send RTR 0x202 that bai: %d\n",
+		       k_uptime_get_32(), ret);
+	}
 }
 
 static void thread_controller(void *p1, void *p2, void *p3)
@@ -277,8 +293,11 @@ int main(void)
 		.mask = CAN_STD_ID_MASK,
 		.flags = 0,
 	};
-	can_add_rx_filter_msgq(can_dev, &actuator_msgq, &filter_actuator_cmd);
-	can_add_rx_filter_msgq(can_dev, &actuator_msgq, &filter_actuator_rtr);
+	if (can_add_rx_filter_msgq(can_dev, &actuator_msgq, &filter_actuator_cmd) < 0 ||
+	    can_add_rx_filter_msgq(can_dev, &actuator_msgq, &filter_actuator_rtr) < 0) {
+		printf("Loi dang ky bo loc cho Actuator!\n");
+		return 0;
+	}
 
 	/*
 	 * BỘ LỌC CHO CONTROLLER:
@@ -295,8 +314,11 @@ int main(void)
 		.mask = CAN_STD_ID_MASK,
 		.flags = 0,
 	};
-	can_add_rx_filter_msgq(can_dev, &controller_msgq, &filter_ctrl_resp);
-	can_add_rx_filter_msgq(can_dev, &controller_msgq, &filter_ctrl_data);
+	if (can_add_rx_filter_msgq(can_dev, &controller_msgq, &filter_ctrl_resp) < 0 ||
+	    can_add_rx_filter_msgq(can_dev, &controller_msgq, &filter_ctrl_data) < 0) {
+		printf("Loi dang ky bo loc cho Controller!\n");
+		return 0;
+	}
 
 	/* 3. Khởi động CAN controller */
 	if (can_start(can_dev) != 0) {
